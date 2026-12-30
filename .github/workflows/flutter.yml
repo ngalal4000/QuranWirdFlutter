@@ -1,0 +1,53 @@
+name: Build Flutter APK
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get mushaf pages and meanings from the old repository
+        uses: actions/checkout@v4
+        with:
+          repository: ngalal4000/QuranWird
+          path: old
+      - run: unzip -o QuranWirdFlutter.zip
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.35.7', channel: stable }
+      - name: Create the Android project
+        working-directory: QuranWirdFlutter
+        run: |
+          flutter create --org com.quranwird --project-name quran_wird_flutter --platforms android .
+          rm -rf test
+          sed -i 's/android:label="[^"]*"/android:label="اقرأ ولو صفحة (فلاتر)"/' android/app/src/main/AndroidManifest.xml
+          mkdir -p assets/pages
+          flutter pub get
+      - name: Check the code
+        working-directory: QuranWirdFlutter
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils python3-pil python3-openpyxl
+      - name: Prepare pages and meanings
+        run: /usr/bin/python3 QuranWirdFlutter/tools/prepare.py old QuranWirdFlutter
+        env:
+          ALLOW_MISSING: '1'
+      - name: Keep the same test signing key between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+      - run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Build
+        working-directory: QuranWirdFlutter
+        run: |
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-number ${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/QuranWirdFlutter.apk"
+      - run: gh release create "v${{ github.run_id }}-${{ github.run_attempt }}" "$RUNNER_TEMP/QuranWirdFlutter.apk" --title "QuranWird Flutter" --notes "APK"
+        env:
+          GH_TOKEN: ${{ github.token }}
