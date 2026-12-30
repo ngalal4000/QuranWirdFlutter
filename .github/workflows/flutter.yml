@@ -7,16 +7,30 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Get mushaf pages and meanings from the old repository
-        uses: actions/checkout@v4
-        with:
-          repository: ngalal4000/QuranWird
-          path: old
       - run: unzip -o QuranWirdFlutter.zip
+      - name: Read the list of mushaf pages in the old repository
+        id: old
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/ngalal4000/QuranWird old
+          key=$( { git -C old ls-tree -r HEAD | grep Hafs; cat QuranWirdFlutter/tools/pages.py; } | sha256sum | cut -c1-20)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Reuse the converted pages if they have not changed
+        id: pages
+        uses: actions/cache@v4
+        with:
+          path: QuranWirdFlutter/assets/pages
+          key: pages-${{ steps.old.outputs.key }}
+      - name: Get the files needed from the old repository
+        run: |
+          if [ "${{ steps.pages.outputs.cache-hit }}" = "true" ]; then
+            git -C old checkout HEAD -- QuranWird.zip meanings.xlsx
+          else
+            git -C old checkout HEAD -- .
+          fi
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.35.7', channel: stable }
+        with: { flutter-version: '3.35.7', channel: stable, cache: true }
       - name: Create the Android project
         working-directory: QuranWirdFlutter
         run: |
@@ -33,6 +47,7 @@ jobs:
         run: /usr/bin/python3 QuranWirdFlutter/tools/prepare.py old QuranWirdFlutter
         env:
           ALLOW_MISSING: '1'
+          PAGES_READY: ${{ steps.pages.outputs.cache-hit }}
       - name: Keep the same test signing key between builds
         uses: actions/cache@v4
         with:
